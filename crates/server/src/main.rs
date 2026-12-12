@@ -3,6 +3,7 @@
 mod api;
 mod auth;
 mod db;
+mod mcp;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -37,6 +38,12 @@ struct Config {
     /// Login check: the application's audience tag.
     #[serde(default)]
     access_aud: Option<String>,
+    /// The MCP listener, e.g. `0.0.0.0:8471`. Off when unset. It has no login: see `mcp.rs`.
+    #[serde(default)]
+    mcp_listen: Option<String>,
+    /// Host names the agent host reaches the MCP listener by, besides localhost.
+    #[serde(default)]
+    mcp_hosts: Vec<String>,
 }
 
 fn default_listen() -> String {
@@ -109,6 +116,25 @@ async fn main() -> Result<()> {
         }
     });
 
+    if let Some(addr) = &config.mcp_listen {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .with_context(|| format!("binding {addr}"))?;
+        tracing::warn!(
+            "MCP on {addr} (hosts: localhost {}): no login, anyone who can reach it can change everything",
+            config.mcp_hosts.join(" ")
+        );
+        let app = mcp::router(state.clone(), &config.mcp_hosts);
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown_signal())
+                .await
+            {
+                tracing::error!("MCP listener: {e}");
+            }
+        });
+    }
+
     let app = router(state);
 
     let listener = tokio::net::TcpListener::bind(&config.listen)
@@ -121,11 +147,12 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-/// Everything except the agents' endpoint and the health check sits behind the login check.
-pub(crate) fn router(state: Arc<AppState>) -> Router {
+/// The dashboard API, with no login check. Served only through `router` (behind the login) and,
+/// in-process, by the MCP tools.
+pub(crate) fn api_routes() -> Router<Arc<AppState>> {
     use axum::routing::{delete, put};
 
-    let behind_login = Router::new()
+    Router::new()
         .route("/api/status", get(status))
         .route("/api/rules/{user}", get(api::get_rules))
         .route("/api/accounts/{user}/enforce", put(api::put_enforce))
@@ -150,6 +177,11 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
             "/api/messages",
             get(api::get_messages).post(api::post_message),
         )
+}
+
+/// Everything except the agents' endpoint and the health check sits behind the login check.
+pub(crate) fn router(state: Arc<AppState>) -> Router {
+    let behind_login = api_routes()
         .route("/", get(|| asset("index.html")))
         .route(
             "/{file}",
@@ -198,6 +230,17 @@ fn load_config(path: Option<PathBuf>) -> Result<Config> {
     }
     if let Ok(v) = std::env::var("KIDTIME_ACCESS_AUD") {
         config.access_aud = Some(v);
+    }
+    if let Ok(v) = std::env::var("KIDTIME_MCP_LISTEN") {
+        config.mcp_listen = Some(v).filter(|v| !v.is_empty());
+    }
+    if let Ok(v) = std::env::var("KIDTIME_MCP_HOSTS") {
+        config.mcp_hosts = v
+            .split(',')
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .map(String::from)
+            .collect();
     }
     if config.agent_token.is_empty() {
         bail!(
