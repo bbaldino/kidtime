@@ -50,7 +50,7 @@ function editorHtml(weekday) {
       <label class="switch"><input type="checkbox" name="limited" ${games === undefined ? "" : "checked"}> Limit games</label>
       <label ${games === undefined ? "hidden" : ""}>Minutes of games <input type="number" name="minutes" min="0" max="1440" step="5" value="${games ?? 60}" ${games === undefined ? "" : "required"}></label>
       <p class="form-error" role="alert" hidden></p>
-      <div class="editor-actions">
+      <div class="editor-actions editor-save">
         <button type="submit">Save</button>
         <button type="button" data-cancel>Cancel</button>
       </div>
