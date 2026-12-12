@@ -1345,6 +1345,9 @@ mod tests {
             ("PUT", "/api/apps/x"),
             ("GET", "/api/categories"),
             ("GET", "/api/events"),
+            // The MCP endpoint is only on its own listener, never this one
+            ("POST", "/mcp"),
+            ("GET", "/mcp"),
             // Unmatched paths and wrong methods must not reveal anything either
             ("GET", "/api/nope"),
             ("GET", "/a/b/c"),

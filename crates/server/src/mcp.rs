@@ -1,20 +1,23 @@
-//! An MCP server (stdio) that lets an agent read and change kidtime through the server's own API.
+//! The MCP server: an agent reads and changes kidtime over streamable HTTP, on a listener of its own.
 //!
-//! The dashboard API sits behind the reverse proxy's login, so requests carry a Cloudflare Access
-//! service token. Its id and secret are read from a file only its owner can read; they never
-//! appear in the command line, the environment or this repository.
-//!
-//! Environment:
-//! - `KIDTIME_URL`: the dashboard's address, e.g. `https://kidtime.example.com`.
-//! - `KIDTIME_TOKEN_FILE`: a file (mode 600) with `client_id = "..."` and `client_secret = "..."`.
+//! It has no login of its own (the agent host can't send one), so its listener must only be
+//! reachable from the agent host, e.g. over a private Docker network and never a published port.
+//! It is off unless `mcp_listen` (or `KIDTIME_MCP_LISTEN`) is set.
 
-use std::os::unix::fs::PermissionsExt;
+use std::sync::Arc;
 
-use anyhow::{Context, bail};
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, header};
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::{ServiceExt, schemars, tool, tool_router};
+use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::{schemars, tool, tool_router};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use crate::AppState;
 
 const DAYS: [&str; 7] = [
     "monday",
@@ -26,41 +29,38 @@ const DAYS: [&str; 7] = [
     "sunday",
 ];
 
-struct Kidtime {
-    http: reqwest::Client,
-    base: String,
-    client_id: String,
-    client_secret: String,
+/// The MCP tools. Each one calls the dashboard API in-process, so it gets the same validation.
+#[derive(Clone)]
+pub(crate) struct Kidtime {
+    /// The API routes without the login check. Never served on a listener of its own.
+    api: Router,
 }
 
 impl Kidtime {
     async fn call(
         &self,
-        method: reqwest::Method,
+        method: Method,
         path: &str,
         body: Option<Value>,
     ) -> Result<String, String> {
-        let mut req = self
-            .http
-            .request(method, format!("{}{path}", self.base))
-            .header("CF-Access-Client-Id", &self.client_id)
-            .header("CF-Access-Client-Secret", &self.client_secret);
-        if let Some(body) = body {
-            req = req.json(&body);
-        }
-        let res = req
-            .send()
-            .await
-            .map_err(|e| format!("couldn't reach kidtime: {e}"))?;
+        let mut req = Request::builder().method(method).uri(path);
+        let body = match body {
+            Some(body) => {
+                req = req.header(header::CONTENT_TYPE, "application/json");
+                Body::from(body.to_string())
+            }
+            None => Body::empty(),
+        };
+        let req = req.body(body).map_err(|e| e.to_string())?;
+        let res = match self.api.clone().oneshot(req).await {
+            Ok(res) => res,
+            Err(never) => match never {},
+        };
         let status = res.status();
-        // The login sends a redirect, not 401, when the token isn't accepted
-        if status.is_redirection()
-            || status == reqwest::StatusCode::UNAUTHORIZED
-            || status == reqwest::StatusCode::FORBIDDEN
-        {
-            return Err(format!("kidtime refused the service token ({status})"));
-        }
-        let text = res.text().await.map_err(|e| e.to_string())?;
+        let bytes = axum::body::to_bytes(res.into_body(), 4 << 20)
+            .await
+            .map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         if !status.is_success() {
             let reason = serde_json::from_str::<Value>(&text)
                 .ok()
@@ -72,7 +72,7 @@ impl Kidtime {
     }
 
     async fn get(&self, path: &str) -> Result<String, String> {
-        self.call(reqwest::Method::GET, path, None).await
+        self.call(Method::GET, path, None).await
     }
 }
 
@@ -245,7 +245,7 @@ impl Kidtime {
         let body =
             json!({ "restricted": !set.any_time, "stretches": stretches, "budgets": budgets });
         self.call(
-            reqwest::Method::PUT,
+            Method::PUT,
             &format!("/api/rules/{}/{weekday}", path_part(&set.user)),
             Some(body),
         )
@@ -264,8 +264,7 @@ impl Kidtime {
     )]
     async fn add_blackout(&self, Parameters(b): Parameters<NewBlackout>) -> Result<String, String> {
         let body = json!({ "user": b.user, "start": b.start, "end": b.end, "note": b.note });
-        self.call(reqwest::Method::POST, "/api/blackouts", Some(body))
-            .await
+        self.call(Method::POST, "/api/blackouts", Some(body)).await
     }
 
     #[tool(description = "Delete a blackout by id.")]
@@ -273,12 +272,8 @@ impl Kidtime {
         &self,
         Parameters(IdArg { id }): Parameters<IdArg>,
     ) -> Result<String, String> {
-        self.call(
-            reqwest::Method::DELETE,
-            &format!("/api/blackouts/{id}"),
-            None,
-        )
-        .await
+        self.call(Method::DELETE, &format!("/api/blackouts/{id}"), None)
+            .await
     }
 
     #[tool(
@@ -290,7 +285,7 @@ impl Kidtime {
         }
         let body = json!({ "minutes": t.minutes, "mode": t.mode });
         self.call(
-            reqwest::Method::POST,
+            Method::POST,
             &format!("/api/timers/{}", path_part(&t.user)),
             Some(body),
         )
@@ -303,7 +298,7 @@ impl Kidtime {
         Parameters(UserArg { user }): Parameters<UserArg>,
     ) -> Result<String, String> {
         self.call(
-            reqwest::Method::DELETE,
+            Method::DELETE,
             &format!("/api/timers/{}", path_part(&user)),
             None,
         )
@@ -315,7 +310,7 @@ impl Kidtime {
     )]
     async fn set_enforce(&self, Parameters(s): Parameters<SetEnforce>) -> Result<String, String> {
         self.call(
-            reqwest::Method::PUT,
+            Method::PUT,
             &format!("/api/accounts/{}/enforce", path_part(&s.user)),
             Some(json!({ "enforce": s.enforce })),
         )
@@ -327,7 +322,7 @@ impl Kidtime {
     )]
     async fn send_message(&self, Parameters(m): Parameters<NewMessage>) -> Result<String, String> {
         self.call(
-            reqwest::Method::POST,
+            Method::POST,
             "/api/messages",
             Some(json!({ "users": m.users, "text": m.text })),
         )
@@ -359,7 +354,7 @@ impl Kidtime {
         Parameters(s): Parameters<SetCategory>,
     ) -> Result<String, String> {
         self.call(
-            reqwest::Method::PUT,
+            Method::PUT,
             &format!("/api/apps/{}", path_part(&s.app_id)),
             Some(json!({ "category_id": s.category_id })),
         )
@@ -367,53 +362,156 @@ impl Kidtime {
     }
 }
 
-/// Reads `client_id` and `client_secret` from a file nobody else can read.
-fn read_token(path: &str) -> anyhow::Result<(String, String)> {
-    let mode = std::fs::metadata(path)
-        .with_context(|| format!("can't read {path}"))?
-        .permissions()
-        .mode();
-    if mode & 0o077 != 0 {
-        bail!("{path} must be readable by its owner only (chmod 600)");
-    }
-    let text = std::fs::read_to_string(path)?;
-    let value = |key: &str| {
-        text.lines()
-            .filter_map(|l| l.split_once('='))
-            .find(|(k, _)| k.trim() == key)
-            .map(|(_, v)| v.trim().trim_matches('"').to_owned())
-            .filter(|v| !v.is_empty())
-            .with_context(|| format!("{path} has no {key}"))
+/// The router for the MCP listener: `/mcp` only. `hosts` are the names the agent host uses to reach
+/// it; requests naming any other host are refused (DNS rebinding).
+pub(crate) fn router(state: Arc<AppState>, hosts: &[String]) -> Router {
+    let tools = Kidtime {
+        api: crate::api_routes().with_state(state),
     };
-    Ok((value("client_id")?, value("client_secret")?))
-}
-
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let base = std::env::var("KIDTIME_URL").context("set KIDTIME_URL")?;
-    let token_file = std::env::var("KIDTIME_TOKEN_FILE").context("set KIDTIME_TOKEN_FILE")?;
-    let (client_id, client_secret) = read_token(&token_file)?;
-    let http = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(20))
-        .build()?;
-    let server = Kidtime {
-        http,
-        base: base.trim_end_matches('/').to_owned(),
-        client_id,
-        client_secret,
-    };
-    server
-        .serve(rmcp::transport::stdio())
-        .await?
-        .waiting()
-        .await?;
-    Ok(())
+    let config = StreamableHttpServerConfig::default().with_allowed_hosts(
+        ["localhost", "127.0.0.1", "::1"]
+            .into_iter()
+            .map(String::from)
+            .chain(hosts.iter().cloned()),
+    );
+    let service = StreamableHttpService::new(
+        move || Ok(tools.clone()),
+        Arc::new(LocalSessionManager::default()),
+        config,
+    );
+    Router::new().nest_service("/mcp", service)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use axum::http::StatusCode;
+
     use super::*;
+    use crate::db;
+
+    struct TestState {
+        state: Arc<AppState>,
+        path: std::path::PathBuf,
+    }
+
+    impl Drop for TestState {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    fn state(name: &str) -> TestState {
+        let path =
+            std::env::temp_dir().join(format!("kidtime-mcp-{name}-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let state = Arc::new(AppState {
+            db: Mutex::new(db::Db::open(&path).unwrap()),
+            agent_token: "token".into(),
+            live: Mutex::new(HashMap::new()),
+            auth: None,
+        });
+        TestState { state, path }
+    }
+
+    async fn initialize(app: Router, host: &str) -> StatusCode {
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": { "name": "test", "version": "1" } } });
+        let request = Request::builder()
+            .method("POST")
+            .uri("/mcp")
+            .header(header::HOST, host)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        app.oneshot(request).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn only_the_configured_hosts_are_served() {
+        let test = state("hosts");
+        let app = router(test.state.clone(), &["kidtime".into()]);
+        assert_eq!(
+            initialize(app.clone(), "kidtime:8471").await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            initialize(app.clone(), "localhost:8471").await,
+            StatusCode::OK
+        );
+        assert_ne!(
+            initialize(app.clone(), "evil.example").await,
+            StatusCode::OK
+        );
+        assert_ne!(initialize(app, "192.168.1.2:8471").await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn tools_change_and_read_the_rules() {
+        let test = state("tools");
+        let tools = Kidtime {
+            api: crate::api_routes().with_state(test.state.clone()),
+        };
+        // An agent's report makes kid1 a known account
+        let at = chrono::Local::now().timestamp();
+        let report = json!({ "host": "host-a", "agent_id": "a", "interval_secs": 15, "samples": [{
+            "seq": 1, "at": at, "elapsed_secs": 15,
+            "users": [{ "user": "kid1", "state": "active", "apps": [] }] }]});
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/report")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer token")
+            .body(Body::from(report.to_string()))
+            .unwrap();
+        let response = crate::router(test.state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let set = SetDay {
+            user: "kid1".into(),
+            weekday: "sat".into(),
+            hours: vec![Hours {
+                from: "07:30".into(),
+                to: "21:00".into(),
+            }],
+            any_time: false,
+            games_minutes: Some(90),
+        };
+        assert_eq!(tools.set_day_rule(Parameters(set)).await, Ok("done".into()));
+        let rules: Value = serde_json::from_str(
+            &tools
+                .get_rules(Parameters(UserArg {
+                    user: "kid1".into(),
+                }))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            rules["days"][5],
+            json!({ "restricted": true, "stretches": [{ "start_min": 450, "end_min": 1260 }],
+                "budgets": { "1": 90 } })
+        );
+        // The API's validation answers through the tool
+        let bad = NewTimer {
+            user: "kid1".into(),
+            minutes: 0,
+            mode: "lock".into(),
+        };
+        assert!(
+            tools
+                .start_timer(Parameters(bad))
+                .await
+                .unwrap_err()
+                .starts_with("422")
+        );
+    }
 
     #[test]
     fn times_and_weekdays() {
@@ -430,25 +528,5 @@ mod tests {
     #[test]
     fn names_are_escaped_in_paths() {
         assert_eq!(path_part("kid 1/x"), "kid%201%2Fx");
-    }
-
-    #[test]
-    fn token_file_must_be_private() {
-        let dir = std::env::temp_dir().join(format!("kidtime-mcp-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("token");
-        std::fs::write(
-            &path,
-            "client_id = \"abc.access\"\nclient_secret = \"s3cret\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(read_token(path.to_str().unwrap()).is_err());
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert_eq!(
-            read_token(path.to_str().unwrap()).unwrap(),
-            ("abc.access".into(), "s3cret".into())
-        );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

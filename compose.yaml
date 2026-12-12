@@ -12,12 +12,19 @@ services:
     restart: unless-stopped
     ports:
       - "8470:8470"
+    # MCP for an AI agent (see README). It has no login, so never publish it under `ports:`;
+    # the agent's container joins this project's network and uses http://kidtime:8471/mcp.
+    # expose:
+    #   - "8471"
     environment:
       KIDTIME_AGENT_TOKEN: ${KIDTIME_AGENT_TOKEN:?set KIDTIME_AGENT_TOKEN}
       TZ: ${TZ:?set TZ to the kids' computers' time zone}
       # Login check (see README). Both empty or unset turns it off; set both in production.
       KIDTIME_ACCESS_TEAM: ${KIDTIME_ACCESS_TEAM:-}
       KIDTIME_ACCESS_AUD: ${KIDTIME_ACCESS_AUD:-}
+      # MCP listener: off when empty. Set both to turn it on, e.g. 0.0.0.0:8471 and kidtime.
+      KIDTIME_MCP_LISTEN: ${KIDTIME_MCP_LISTEN:-}
+      KIDTIME_MCP_HOSTS: ${KIDTIME_MCP_HOSTS:-}
     volumes:
       # A bind mount next to this file rather than a named volume, so the
       # database sits where host backups of the compose directory pick it up.

@@ -10,13 +10,10 @@ committed files: use placeholder names like `kid1`/`kid2` in code, tests and exa
 
 ## Architecture
 
-A Cargo workspace (edition 2024) with four crates:
+A Cargo workspace (edition 2024) with three crates:
 
 - `crates/protocol`: the wire types shared by agent and server (`Report`, `Sample`, `UserSample`, `UserState`, `App`).
 - `crates/agent`: the binary `kidtime-agent`. It runs as **root** on each kid PC, as a systemd system service.
-- `crates/mcp`: the binary `kidtime-mcp`, an MCP server (stdio, `rmcp`) wrapping the dashboard API for agents.
-  It signs in with a Cloudflare Access service token read from a mode-600 file (`KIDTIME_TOKEN_FILE`), and
-  `KIDTIME_URL` names the dashboard. The server needs no change: a service token's signed token has `iss`/`aud`/`exp`.
 - `crates/server`: the binary `kidtime-server`. It runs axum + rusqlite (bundled SQLite) and serves the dashboard.
   The dashboard's static files are compiled in with `include_bytes!`. Source files in `crates/server/src/`:
   - `main.rs`: config, `router()`, the report handler, the status handler and the daily prune task.
@@ -25,6 +22,11 @@ A Cargo workspace (edition 2024) with four crates:
   - `rules.rs`: rule types, validation, and the pure `decide` function. No I/O.
   - `auth.rs`: verifies the reverse proxy's signed login token, caches its keys, and holds the login middleware.
   - `api.rs`: JSON handlers for rules, blackouts, apps, categories and events.
+  - `mcp.rs`: the MCP tools (`rmcp`, streamable HTTP at `/mcp`) on a second listener, off unless
+    `mcp_listen`/`KIDTIME_MCP_LISTEN` is set. They call `api_routes()` (the API without the login layer)
+    in-process with `oneshot`. That listener has **no login**: it must only be reachable from the
+    agent host (a private Docker network, never a published port). `mcp_hosts`/`KIDTIME_MCP_HOSTS`
+    lists the Host names it accepts besides localhost.
 
 ### Data flow
 
