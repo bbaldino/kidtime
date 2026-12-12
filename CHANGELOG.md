@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/bbaldino/kidtime/compare/v0.9.1...v0.10.0) (2026-12-12)
+
+
+### Features
+
+* **dashboard:** mobile-first tidy of controls, editors and lists ([d7e93e2](https://github.com/bbaldino/kidtime/commit/d7e93e2a90042d99a5aca896a868983821a00732))
+
 ## [0.9.1](https://github.com/bbaldino/kidtime/compare/v0.9.0...v0.9.1) (2026-12-12)
 
 
