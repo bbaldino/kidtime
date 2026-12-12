@@ -195,6 +195,35 @@ succeeds removes the unit, binary, config, state and the login-screen banner set
 override only if the install script wrote it). It removes nothing if the agent won't stop, or if the state file
 exists but the binary is gone.
 
+## Controlling it from an agent (MCP)
+
+`kidtime-mcp` is an MCP server (stdio) that lets an AI agent read and change kidtime through the
+dashboard's own API: status, rules, blackouts, timers, Enforce, messages, apps and categories. It runs
+on the machine where the agent runs, not on the server, and holds no state.
+
+The API sits behind the reverse proxy's login, so the MCP server signs in with a **Cloudflare Access
+service token**:
+
+1. In Cloudflare Zero Trust, create a service token, and add a policy to the kidtime Access application
+   with action **Service Auth** that includes that token.
+2. Put its id and secret in a file only you can read:
+   ```
+   install -m 600 /dev/null ~/.config/kidtime/mcp-token.toml
+   # then edit it:
+   client_id = "<id>.access"
+   client_secret = "<secret>"
+   ```
+   `kidtime-mcp` refuses to start if the file can be read by anyone else.
+3. Build it (`cargo build --release -p kidtime-mcp`) and register it with the agent, for example
+   Claude Code:
+   ```
+   claude mcp add kidtime -e KIDTIME_URL=https://<dashboard address> \
+     -e KIDTIME_TOKEN_FILE=$HOME/.config/kidtime/mcp-token.toml -- /path/to/kidtime-mcp
+   ```
+
+Anyone holding the token can change the rules, so treat it like the dashboard login. Revoking the
+token in Cloudflare cuts the agent off.
+
 ## Who can see and change things
 
 Without the login check, anyone who can reach the server can read and change everything. To turn it on,
