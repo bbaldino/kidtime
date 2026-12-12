@@ -39,7 +39,7 @@ function editorHtml(weekday) {
     <li class="stretch-row">
       <label>From <input type="time" name="start" value="${toClock(s.start_min)}" required></label>
       <label>to <input type="time" name="end" value="${toClock(Math.min(s.end_min, 1439))}" required></label>
-      <button type="button" data-remove="${i}" aria-label="Remove this stretch">Remove</button>
+      <button type="button" class="remove" data-remove="${i}" aria-label="Remove these hours" title="Remove these hours">✕</button>
     </li>`).join("");
   const games = rule.budgets[GAMES];
   return `
@@ -50,15 +50,17 @@ function editorHtml(weekday) {
       <label class="switch"><input type="checkbox" name="limited" ${games === undefined ? "" : "checked"}> Limit games</label>
       <label ${games === undefined ? "hidden" : ""}>Minutes of games <input type="number" name="minutes" min="0" max="1440" step="5" value="${games ?? 60}" ${games === undefined ? "" : "required"}></label>
       <p class="form-error" role="alert" hidden></p>
-      <div class="editor-actions editor-save">
-        <button type="submit">Save</button>
-        <button type="button" data-cancel>Cancel</button>
+      <div class="copy-day">
+        <span>Save and copy to</span>
+        <div class="editor-actions">
+          <button type="button" data-copy="0,1,2,3,4">Weekdays</button>
+          <button type="button" data-copy="5,6">Weekend</button>
+          <button type="button" data-copy="0,1,2,3,4,5,6">All days</button>
+        </div>
       </div>
-      <div class="editor-actions">
-        <span>Save and copy to:</span>
-        <button type="button" data-copy="0,1,2,3,4">Weekdays</button>
-        <button type="button" data-copy="5,6">Weekend</button>
-        <button type="button" data-copy="0,1,2,3,4,5,6">All days</button>
+      <div class="editor-actions editor-save">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" data-cancel>Cancel</button>
       </div>
     </form>`;
 }
@@ -92,7 +94,7 @@ function blackoutsHtml(blackouts) {
       <label>To <input type="datetime-local" name="end" required></label>
       <label>Note <input type="text" name="note" maxlength="80"></label>
       <p class="form-error" role="alert" hidden></p>
-      <button type="submit">Add blackout</button>
+      <button type="submit" class="primary">Add blackout</button>
     </form>`;
 }
 

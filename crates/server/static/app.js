@@ -103,12 +103,20 @@ const EVENT_TEXT = {
   allowed: () => "Allowed again",
 };
 
+// The rules log shows its latest few until asked for the rest
+const EVENTS_SHOWN = 8;
+let allEvents = false;
+
 function eventsHtml(events) {
   if (!events.length) return '<li class="empty-note">Nothing yet.</li>';
-  return events.map((e) => {
+  const shown = allEvents ? events : events.slice(0, EVENTS_SHOWN);
+  const more = events.length > shown.length
+    ? `<li><button type="button" class="show-more" data-more-events>Show all ${events.length}</button></li>`
+    : "";
+  return shown.map((e) => {
     const when = new Date(e.at * 1000).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
     return `<li><span class="event-when">${esc(when)}</span> <span class="event-who">${esc(e.user)}</span> ${esc((EVENT_TEXT[e.kind] ?? (() => e.kind))(e))}${e.host ? ` on ${esc(e.host)}` : ""}</li>`;
-  }).join("");
+  }).join("") + more;
 }
 
 function duration(secs) {
@@ -267,7 +275,7 @@ function timerHtml(u) {
           <option value="lock" ${mode === "lock" ? "selected" : ""}>Lock computer</option>
           <option value="games" ${mode === "games" ? "selected" : ""}>Close games</option>
         </select>
-        <button type="submit" ${busy}>Start</button>
+        <button type="submit" class="primary" ${busy}>Start</button>
         ${error}
       </form>`;
 }
@@ -538,6 +546,7 @@ async function refresh() {
       ? status.users.map(cardHtml).join("")
       : '<article class="card"><p class="empty-note">No activity reported yet. Is an agent running?</p></article>';
     if (focused) usersEl.querySelector(`.timer-form[data-user="${CSS.escape(focused[0])}"] [name="${focused[1]}"]`)?.focus();
+    lastEvents = events;
     document.getElementById("events").innerHTML = eventsHtml(events);
     window.kidtimeUsers = status.users.map((u) => u.user);
     updateRecipients(window.kidtimeUsers);
@@ -550,6 +559,13 @@ async function refresh() {
     updatedEl.textContent = "Can't reach server";
   }
 }
+
+let lastEvents = [];
+document.getElementById("events").addEventListener("click", (e) => {
+  if (!e.target.closest("[data-more-events]")) return;
+  allEvents = true;
+  document.getElementById("events").innerHTML = eventsHtml(lastEvents);
+});
 
 const tabs = [...document.querySelectorAll(".tab")];
 function showTab(name) {

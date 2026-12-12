@@ -7,6 +7,7 @@
   --text-secondary: #52514e;
   --text-muted: #7a7974;
   --track: #ecebe7;
+  --control-border: #cfcdc7;
   --series-1: #2a78d6;
   --series-2: #eb6834;
   --series-3: #1baf7a;
@@ -30,6 +31,7 @@
     --text-secondary: #c3c2b7;
     --text-muted: #8f8e86;
     --track: #262624;
+    --control-border: #45443f;
     --series-1: #3987e5;
     --series-2: #d95926;
     --series-3: #199e70;
@@ -239,7 +241,6 @@ main { max-width: 960px; margin: 0 auto; }
 .day-summary { color: var(--text-secondary); text-align: right; }
 .editor { display: grid; gap: 10px; padding: 10px 0; }
 .editor label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.editor input, .editor select, .editor button, .app-row select, .app-row button, .card-actions button { font: inherit; padding: 6px 8px; min-height: 36px; }
 .editor-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 /* Save and Cancel stay on screen while a day is open, however long the editor or small the screen */
 .editor-save { position: sticky; bottom: 0; z-index: 2; background: var(--surface); padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
@@ -258,13 +259,10 @@ main { max-width: 960px; margin: 0 auto; }
 .ignored summary { cursor: pointer; color: var(--text-secondary); font-weight: 600; padding: 6px 0; }
 .copy-week { margin-top: 12px; }
 .timer-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0 0; }
-.timer-form input[type="number"] { width: 5em; }
-.timer-form button, .timer-form input, .timer-form select, .timer-line button { font: inherit; padding: 4px 8px; min-height: 32px; }
 .timer-form .form-error { flex-basis: 100%; }
 .timer-label { font-weight: 600; margin-right: 4px; }
 .timer-line { margin: 12px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .day-bar { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; }
-.day-bar button, .day-bar input { font: inherit; padding: 6px 10px; min-height: 36px; }
 .day-bar input { flex: 0 1 11em; min-width: 0; }
 .day[data-day] { cursor: pointer; }
 .timeline { display: grid; }
@@ -287,3 +285,88 @@ main { max-width: 960px; margin: 0 auto; }
 .tl-app small { color: var(--text-muted); font-size: inherit; }
 .tl-length { color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tooltip { max-width: calc(100vw - 16px); overflow: hidden; text-overflow: ellipsis; }
+
+/* Controls: one look everywhere, with targets big enough for a finger */
+main button, main input, main select, .day-bar button, .day-bar input {
+  font: inherit;
+  font-size: 1rem;
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  min-height: 44px;
+}
+main button { cursor: pointer; font-weight: 500; }
+main button:hover:not(:disabled) { background: var(--track); }
+main button:disabled { opacity: 0.5; cursor: default; }
+main button.primary { background: var(--text-primary); color: var(--surface); border-color: var(--text-primary); font-weight: 600; }
+main button.primary:hover:not(:disabled) { background: var(--text-secondary); border-color: var(--text-secondary); }
+main input[type="checkbox"] { min-height: 0; width: 20px; height: 20px; padding: 0; accent-color: var(--text-primary); }
+main input:focus-visible, main select:focus-visible, main button:focus-visible { outline: 2px solid var(--series-1); outline-offset: 1px; }
+main input[type="text"], main input[type="number"], main input[type="time"], main input[type="datetime-local"], main select { min-width: 0; }
+/* The tabs and account chips keep their own look */
+main .tab, main .chip { min-height: 40px; }
+main .chip { border-radius: 999px; }
+main .day-row { min-height: 52px; border: 0; border-bottom: 1px solid var(--track); border-radius: 0; background: transparent; padding: 10px 0; font-weight: 400; }
+main .day-row:hover { background: transparent; }
+main .tl-block { min-height: 0; }
+
+/* Forms: a label above its field on a phone */
+.editor { gap: 14px; }
+.editor > label:not(.switch) { flex-direction: column; align-items: stretch; gap: 4px; font-size: 0.875rem; color: var(--text-secondary); }
+.editor > label:not(.switch) > input, .editor > label:not(.switch) > select { width: 100%; color: var(--text-primary); }
+.switch { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+
+/* A day's allowed hours: from, to and remove on one line */
+.stretches { gap: 10px; }
+.stretch-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; }
+.stretch-row label { display: grid; gap: 4px; font-size: 0.875rem; color: var(--text-secondary); }
+.stretch-row input { width: 100%; }
+.editor-save { gap: 8px; }
+.editor-save button { flex: 1; }
+.copy-day { font-size: 0.875rem; color: var(--text-secondary); }
+.copy-day .editor-actions button { flex: 1; }
+
+/* Apps: name and last use, then the category and "Looks right" side by side */
+.apps { gap: 0; }
+.app-row { padding: 12px 0; border-bottom: 1px solid var(--track); }
+.app-row:last-child { border-bottom: 0; }
+.app-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.app-controls { flex: 1 1 100%; flex-wrap: nowrap; }
+.app-controls select { flex: 1; width: 100%; }
+.app-controls button { flex: none; }
+
+/* Blackouts and copying a week */
+.blackouts li { padding: 8px 0; border-bottom: 1px solid var(--track); }
+.copy-week { display: grid; grid-template-columns: 1fr auto; align-items: end; }
+.copy-week label { display: grid; gap: 4px; font-size: 0.875rem; color: var(--text-secondary); }
+
+/* Timer and messages on the Today cards */
+.timer-form { gap: 8px; }
+.timer-form .timer-label { flex-basis: 100%; }
+.timer-form [data-minutes] { flex: 1; }
+.timer-form input[type="number"] { width: 6em; flex: 1; }
+.timer-form select { flex: 2; }
+.timer-form button[type="submit"] { flex: 1; }
+.timer-line button { min-height: 40px; }
+.events li { line-height: 1.4; }
+.show-more { margin-top: 8px; width: 100%; }
+.stretch-row input { padding-left: 8px; padding-right: 6px; }
+.stretch-row .remove { width: 44px; padding: 0; }
+.day-summary { font-size: 0.9rem; }
+/* Timer: the presets on one row; a custom length, what happens and Start on the next */
+.timer-form { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.timer-form .timer-label, .timer-form .form-error { grid-column: 1 / -1; }
+.timer-form [data-minutes] { grid-column: span 2; }
+.timer-form input[type="number"] { grid-column: span 2; width: 100%; }
+.timer-form select { grid-column: span 3; }
+.timer-form button[type="submit"] { grid-column: span 1; padding-left: 4px; padding-right: 4px; }
+@media (max-width: 400px) {
+  .timer-form input[type="number"] { grid-column: span 2; }
+  .timer-form select { grid-column: span 4; }
+  .timer-form button[type="submit"] { grid-column: 1 / -1; }
+}
+@media (min-width: 720px) {
+  .editor, .copy-week { max-width: 560px; }
+}
