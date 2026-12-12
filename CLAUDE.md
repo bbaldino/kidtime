@@ -10,10 +10,13 @@ committed files: use placeholder names like `kid1`/`kid2` in code, tests and exa
 
 ## Architecture
 
-A Cargo workspace (edition 2024) with three crates:
+A Cargo workspace (edition 2024) with four crates:
 
 - `crates/protocol`: the wire types shared by agent and server (`Report`, `Sample`, `UserSample`, `UserState`, `App`).
 - `crates/agent`: the binary `kidtime-agent`. It runs as **root** on each kid PC, as a systemd system service.
+- `crates/mcp`: the binary `kidtime-mcp`, an MCP server (stdio, `rmcp`) wrapping the dashboard API for agents.
+  It signs in with a Cloudflare Access service token read from a mode-600 file (`KIDTIME_TOKEN_FILE`), and
+  `KIDTIME_URL` names the dashboard. The server needs no change: a service token's signed token has `iss`/`aud`/`exp`.
 - `crates/server`: the binary `kidtime-server`. It runs axum + rusqlite (bundled SQLite) and serves the dashboard.
   The dashboard's static files are compiled in with `include_bytes!`. Source files in `crates/server/src/`:
   - `main.rs`: config, `router()`, the report handler, the status handler and the daily prune task.
