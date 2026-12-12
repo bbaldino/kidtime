@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/bbaldino/kidtime/compare/v0.11.0...v0.12.0) (2026-12-12)
+
+
+### Features
+
+* **server:** serve MCP over streamable HTTP on a listener of its own ([#17](https://github.com/bbaldino/kidtime/issues/17)) ([6e541c1](https://github.com/bbaldino/kidtime/commit/6e541c1dc9df31dd6a403a0ba5a88491f81be615))
+
 ## [0.11.0](https://github.com/bbaldino/kidtime/compare/v0.10.0...v0.11.0) (2026-12-12)
 
 
