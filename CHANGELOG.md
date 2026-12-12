@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/bbaldino/kidtime/compare/v0.9.0...v0.9.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **dashboard:** keep a day's Save and Cancel on screen while editing ([10114bd](https://github.com/bbaldino/kidtime/commit/10114bdb0487c894b98e7bd4c7abc551019a6f7c))
+
 ## [0.9.0](https://github.com/bbaldino/kidtime/compare/v0.8.0...v0.9.0) (2026-10-08)
 
 
