@@ -14,6 +14,8 @@ const DEFAULT_SUNSHINE_PORT: u16 = 47989;
 const KILL_AFTER: Duration = Duration::from_secs(10);
 /// A pid not passed to `close` for this long is no longer being closed: start over with SIGTERM.
 const CLOSING_STALE_AFTER: Duration = Duration::from_secs(30);
+/// Kidtime's notifications (desktop and stream) are cleared after this long.
+const NOTE_LIFETIME: Duration = Duration::from_secs(300);
 const DCONF_FILE: &str = "/etc/dconf/db/gdm.d/90-kidtime";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -149,6 +151,47 @@ pub fn gvariant_string(s: &str) -> String {
 
 /// Run through `swaymsg exec`: sway's parser and then `sh -c` both see the string. Make the text
 /// inert for both: no backslash, no single quote, no line breaks, so the one pair of quotes holds.
+/// What a notification is. A warning replaces the kid's previous warning; messages from home stack
+/// and never replace a warning (or the other way round).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Note {
+    Warning,
+    Message,
+}
+
+/// A desktop notification still on screen, and when it was shown.
+struct Shown {
+    user: String,
+    id: u32,
+    note: Note,
+    at: Instant,
+}
+
+/// The id in `gdbus`'s reply to `Notify`, e.g. `(uint32 42,)`.
+fn notification_id(reply: &str) -> Option<u32> {
+    reply
+        .trim()
+        .strip_prefix("(uint32 ")?
+        .strip_suffix(",)")?
+        .parse()
+        .ok()
+}
+
+/// The `swaymsg exec` command that shows `text` in a streaming session for `NOTE_LIFETIME`.
+/// A warning first closes the kid's previous warning bar; warnings are told apart from messages by
+/// `-s TERM` (timeout's default signal anyway), which only they carry. No `;`: sway would split the
+/// command there and run the halves in no particular order.
+pub fn stream_note_command(text: &str, note: Note, uid: u32) -> String {
+    let secs = NOTE_LIFETIME.as_secs();
+    let nag = swaynag_command(text);
+    match note {
+        Note::Warning => format!(
+            "pkill -U {uid} -f '^timeout -s TERM {secs} swaynag' || : && exec timeout -s TERM {secs} {nag}"
+        ),
+        Note::Message => format!("exec timeout {secs} {nag}"),
+    }
+}
+
 pub fn swaynag_command(text: &str) -> String {
     let inert: String = text
         .chars()
@@ -373,6 +416,8 @@ pub struct SystemActions {
     closing: HashMap<u32, Closing>,
     /// Accounts already warned about having no password.
     warned_no_password: HashSet<String>,
+    /// Desktop notifications shown and not yet cleared.
+    shown: Vec<Shown>,
 }
 
 impl SystemActions {
@@ -390,6 +435,104 @@ impl SystemActions {
             port_logged: HashSet::new(),
             closing: HashMap::new(),
             warned_no_password: HashSet::new(),
+            shown: Vec::new(),
+        }
+    }
+
+    /// Shows a message from home. It doesn't replace a warning, and clears after `NOTE_LIFETIME`.
+    pub fn message(&mut self, user: &str, text: &str) {
+        self.show(user, text, Note::Message);
+    }
+
+    /// Clears desktop notifications shown more than `NOTE_LIFETIME` ago. Stream bars end by themselves.
+    pub fn clear_old_notes(&mut self, now: Instant) {
+        let (old, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.shown)
+            .into_iter()
+            .partition(|s| now.duration_since(s.at) >= NOTE_LIFETIME);
+        self.shown = keep;
+        for s in old {
+            let id = s.id.to_string();
+            let closed = self.as_user(
+                &s.user,
+                &[
+                    "gdbus",
+                    "call",
+                    "--session",
+                    "--timeout",
+                    "5",
+                    "--dest",
+                    "org.freedesktop.Notifications",
+                    "--object-path",
+                    "/org/freedesktop/Notifications",
+                    "--method",
+                    "org.freedesktop.Notifications.CloseNotification",
+                    &id,
+                ],
+            );
+            if let Err(e) = closed {
+                tracing::debug!("clearing notification {id} for {}: {e:#}", s.user);
+            }
+        }
+    }
+
+    fn show(&mut self, user: &str, text: &str, note: Note) {
+        let body = gvariant_string(text);
+        // A warning takes the place of the kid's previous one (the same id comes back)
+        let previous = match note {
+            Note::Warning => self
+                .shown
+                .iter()
+                .position(|s| s.user == user && s.note == Note::Warning),
+            Note::Message => None,
+        };
+        let replaces = previous.map_or(0, |i| self.shown[i].id).to_string();
+        let desktop = self.as_user_output(
+            user,
+            &[
+                "gdbus",
+                "call",
+                "--session",
+                "--timeout",
+                "5",
+                "--dest",
+                "org.freedesktop.Notifications",
+                "--object-path",
+                "/org/freedesktop/Notifications",
+                "--method",
+                "org.freedesktop.Notifications.Notify",
+                "Kidtime",
+                &replaces,
+                "dialog-warning",
+                "Kidtime",
+                &body,
+                "[]",
+                "{'urgency': <byte 2>}",
+                "0",
+            ],
+        );
+        if let Some(i) = previous {
+            self.shown.remove(i);
+        }
+        match desktop {
+            Ok(reply) => match notification_id(&reply) {
+                Some(id) => self.shown.push(Shown {
+                    user: user.to_string(),
+                    id,
+                    note,
+                    at: Instant::now(),
+                }),
+                None => tracing::debug!("notification for {user}: unexpected reply {reply:?}"),
+            },
+            Err(e) => tracing::debug!("desktop notification for {user}: {e:#}"),
+        }
+        if let (Some(pattern), Ok(uid)) = (self.streaming_sway_socket.clone(), self.uid(user)) {
+            let socket = pattern.replace("{uid}", &uid.to_string());
+            if std::path::Path::new(&socket).exists() {
+                let cmd = stream_note_command(text, note, uid);
+                if let Err(e) = self.as_user(user, &["swaymsg", "-s", &socket, "exec", &cmd]) {
+                    tracing::debug!("stream notification for {user}: {e:#}");
+                }
+            }
         }
     }
 
@@ -434,12 +577,25 @@ impl SystemActions {
 
     /// Runs a command as the user, with their session bus.
     fn as_user(&self, user: &str, args: &[&str]) -> Result<()> {
+        self.as_user_output(user, args).map(drop)
+    }
+
+    /// Runs a command as the user, with their session bus, and returns its standard output.
+    fn as_user_output(&self, user: &str, args: &[&str]) -> Result<String> {
         let uid = self.uid(user)?;
         let runtime = format!("XDG_RUNTIME_DIR=/run/user/{uid}");
         let bus = format!("DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus");
         let mut full = vec!["-u", user, "--", "env", runtime.as_str(), bus.as_str()];
         full.extend_from_slice(args);
-        run("runuser", &full)
+        let out = output_with_deadline("runuser", &full, None, RUN_DEADLINE)?;
+        if !out.status.success() {
+            bail!(
+                "runuser {}: {}",
+                full.join(" "),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 }
 
@@ -482,43 +638,7 @@ impl Actions for SystemActions {
     }
 
     fn notify(&mut self, user: &str, text: &str) {
-        let body = gvariant_string(text);
-        let desktop = self.as_user(
-            user,
-            &[
-                "gdbus",
-                "call",
-                "--session",
-                "--timeout",
-                "5",
-                "--dest",
-                "org.freedesktop.Notifications",
-                "--object-path",
-                "/org/freedesktop/Notifications",
-                "--method",
-                "org.freedesktop.Notifications.Notify",
-                "Kidtime",
-                "0",
-                "dialog-warning",
-                "Kidtime",
-                &body,
-                "[]",
-                "{'urgency': <byte 2>}",
-                "0",
-            ],
-        );
-        if let Err(e) = desktop {
-            tracing::debug!("desktop notification for {user}: {e:#}");
-        }
-        if let (Some(pattern), Ok(uid)) = (self.streaming_sway_socket.clone(), self.uid(user)) {
-            let socket = pattern.replace("{uid}", &uid.to_string());
-            if std::path::Path::new(&socket).exists() {
-                let cmd = swaynag_command(text);
-                if let Err(e) = self.as_user(user, &["swaymsg", "-s", &socket, "exec", &cmd]) {
-                    tracing::debug!("stream notification for {user}: {e:#}");
-                }
-            }
-        }
+        self.show(user, text, Note::Warning);
     }
 
     fn close(&mut self, user: &str, app: &RunningApp) -> Result<()> {
@@ -869,6 +989,35 @@ mod tests {
             "[org/gnome/login-screen]\nbanner-message-enable=false\n"
         );
         assert!(dconf_keyfile(&["a'b".into()]).contains("banner-message-text='a\\'b'"));
+    }
+
+    #[test]
+    fn notification_ids_are_read_from_the_reply() {
+        assert_eq!(notification_id("(uint32 42,)\n"), Some(42));
+        assert_eq!(notification_id("()"), None);
+        assert_eq!(notification_id("(uint32 x,)"), None);
+    }
+
+    #[test]
+    fn stream_warnings_replace_each_other_and_every_bar_ends() {
+        let warning = stream_note_command("5 minutes left", Note::Warning, 1002);
+        assert_eq!(
+            warning,
+            format!(
+                "pkill -U 1002 -f '^timeout -s TERM 300 swaynag' || : && exec timeout -s TERM 300 {}",
+                swaynag_command("5 minutes left")
+            )
+        );
+        let message = stream_note_command("dinner", Note::Message, 1002);
+        assert_eq!(
+            message,
+            format!("exec timeout 300 {}", swaynag_command("dinner"))
+        );
+        // A warning's pkill must not match a message bar
+        assert!(!message.contains("timeout -s TERM"));
+        // Outside the quoted text, nothing sway would split on
+        let outside_text = warning.split('\'').step_by(2).collect::<String>();
+        assert!(!outside_text.contains(';'), "{warning}");
     }
 
     #[test]

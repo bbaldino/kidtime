@@ -127,7 +127,10 @@ A Cargo workspace (edition 2024) with three crates:
   calls an `Actions` trait. It records what it did in its persisted state, so everything can be undone.
 - `actions.rs`: the real actions: `loginctl` locks, `usermod -L/-U` (only for accounts the agent disabled;
   passwordless accounts are never login-disabled and get a one-time log warning), notifications over D-Bus
-  (`gdbus`, as the kid), `swaymsg`/`swaynag` in streaming sessions, `kill` (SIGTERM, then SIGKILL after 10s),
+  (`gdbus`, as the kid), `swaymsg`/`swaynag` in streaming sessions. A warning replaces the kid's previous
+  warning (`replaces_id`; in streams, `pkill` of the bar marked `timeout -s TERM`); messages from home stack
+  separately. All are cleared after 5 minutes (`CloseNotification` from the enforcement tick; stream bars
+  run under `timeout 300`), `kill` (SIGTERM, then SIGKILL after 10s),
   `nft -f -` for table `inet kidtime`, and the GDM banner (`/etc/dconf/db/gdm.d/90-kidtime` plus `dconf`/`gsettings`).
 - Snapshot: the `/api/report` response is `ReportResponse { server_time, accounts: [AccountSnapshot { user,
   enforce, for_day, week (7 rules, Monday first), blackouts, used_secs, games, ignored }] }`. The agent runs

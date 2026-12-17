@@ -220,7 +220,7 @@ async fn main() -> Result<()> {
                         if let Ok(bytes) = &body {
                             for (user, text) in messages_to_show(bytes, &config.users) {
                                 tracing::info!("showing a message from home to {user}");
-                                enforce::Actions::notify(&mut actions, &user, &text);
+                                actions.message(&user, &text);
                             }
                         }
                         // The response resets the local count, so it only applies once the server has every
@@ -243,6 +243,7 @@ async fn main() -> Result<()> {
                 let observations = observe(&logind, &mut scanner, &users, &config).await;
                 enforcer.tick(Local::now().naive_local(), &observations, &mut actions);
                 save_if_dirty(&mut enforcer, &config.state_file);
+                actions.clear_old_notes(Instant::now());
             }
             _ = relock_ticker.tick() => {
                 let blocked = enforcer.blocked_users();
