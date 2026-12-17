@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.1](https://github.com/bbaldino/kidtime/compare/v0.12.0...v0.12.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **agent:** kidtime notifications replace each other and clear after 5 minutes ([#19](https://github.com/bbaldino/kidtime/issues/19)) ([bbae33e](https://github.com/bbaldino/kidtime/commit/bbae33e7e7622d0b7f0cc84b465e379409f16bde))
+
 ## [0.12.0](https://github.com/bbaldino/kidtime/compare/v0.11.0...v0.12.0) (2026-12-12)
 
 
